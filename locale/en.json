@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "System monitor",
+    "description": "Live CPU, GPU, memory, network, and disk read/write load below the composer card, next to the session statistics. Click the row for per-core, per-volume, per-interface, and GPU-engine details; click a volume there to choose the one the row reports. Sampling runs in the Host process and pauses while the page is hidden. GPU figures need nvidia-smi or the Windows GPU counters, and disk rates need the Windows disk counters; unmeasured readings say so instead of guessing.",
+    "detail": "docs/DETAIL.md"
+  }
+}

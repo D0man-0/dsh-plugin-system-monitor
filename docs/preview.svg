@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300">
+  <defs>
+    <linearGradient id="pv-fill" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3fb6f0"/>
+      <stop offset="1" stop-color="#7c8cf8"/>
+    </linearGradient>
+    <linearGradient id="pv-warn" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f5a524"/>
+      <stop offset="1" stop-color="#f0736a"/>
+    </linearGradient>
+  </defs>
+
+  <!-- composer card -->
+  <g stroke="#9aa2ad" fill="none" stroke-width="1.5">
+    <rect x="32" y="54" width="320" height="92" rx="18"/>
+  </g>
+  <g fill="#9aa2ad" opacity="0.55">
+    <rect x="54" y="78" width="176" height="7" rx="3.5"/>
+    <rect x="54" y="96" width="112" height="7" rx="3.5"/>
+  </g>
+  <circle cx="322" cy="112" r="14" fill="#3fb6f0" opacity="0.9"/>
+  <path d="M322 104v14M316 111l6-7 6 7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- reading row under the card -->
+  <g transform="translate(32 166)">
+    <g fill="none" stroke="#b7bec7" stroke-width="1">
+      <rect x="0" y="0" width="320" height="30" rx="9"/>
+    </g>
+    <g>
+      <!-- cpu -->
+      <rect x="12" y="12" width="22" height="5" rx="2.5" fill="#9aa2ad"/>
+      <rect x="38" y="13" width="34" height="3" rx="1.5" fill="#cfd5dc"/>
+      <rect x="38" y="13" width="21" height="3" rx="1.5" fill="url(#pv-fill)"/>
+      <!-- gpu -->
+      <rect x="82" y="12" width="24" height="5" rx="2.5" fill="#9aa2ad"/>
+      <rect x="110" y="13" width="34" height="3" rx="1.5" fill="#cfd5dc"/>
+      <rect x="110" y="13" width="9" height="3" rx="1.5" fill="url(#pv-fill)"/>
+      <!-- ram -->
+      <rect x="154" y="12" width="26" height="5" rx="2.5" fill="#9aa2ad"/>
+      <rect x="184" y="13" width="34" height="3" rx="1.5" fill="#cfd5dc"/>
+      <rect x="184" y="13" width="24" height="3" rx="1.5" fill="url(#pv-fill)"/>
+      <!-- net -->
+      <rect x="228" y="12" width="24" height="5" rx="2.5" fill="#9aa2ad"/>
+      <rect x="256" y="12" width="20" height="5" rx="2.5" fill="#d7dce2"/>
+      <!-- disk -->
+      <rect x="286" y="12" width="12" height="5" rx="2.5" fill="#9aa2ad"/>
+      <rect x="302" y="13" width="30" height="3" rx="1.5" fill="#cfd5dc"/>
+      <rect x="302" y="13" width="27" height="3" rx="1.5" fill="url(#pv-warn)"/>
+    </g>
+  </g>
+
+  <!-- detail panel -->
+  <g>
+    <rect x="392" y="40" width="216" height="218" rx="16" fill="#ffffff" fill-opacity="0.04" stroke="#9aa2ad" stroke-width="1.5"/>
+    <rect x="412" y="62" width="96" height="7" rx="3.5" fill="#9aa2ad"/>
+    <rect x="546" y="62" width="42" height="7" rx="3.5" fill="#c3c9d1"/>
+    <line x1="412" y1="84" x2="588" y2="84" stroke="#9aa2ad" stroke-opacity="0.45" stroke-width="1"/>
+
+    <!-- cpu block -->
+    <rect x="412" y="100" width="30" height="6" rx="3" fill="#9aa2ad"/>
+    <rect x="546" y="100" width="42" height="6" rx="3" fill="#c3c9d1"/>
+    <rect x="412" y="114" width="176" height="4" rx="2" fill="#cfd5dc"/>
+    <rect x="412" y="114" width="34" height="4" rx="2" fill="url(#pv-fill)"/>
+    <g fill="#b7bec7">
+      <rect x="412" y="128" width="4" height="12" rx="1.5"/>
+      <rect x="419" y="126" width="4" height="14" rx="1.5"/>
+      <rect x="426" y="130" width="4" height="10" rx="1.5"/>
+      <rect x="433" y="124" width="4" height="16" rx="1.5"/>
+      <rect x="440" y="128" width="4" height="12" rx="1.5"/>
+      <rect x="447" y="127" width="4" height="13" rx="1.5"/>
+      <rect x="454" y="131" width="4" height="9" rx="1.5"/>
+      <rect x="461" y="125" width="4" height="15" rx="1.5"/>
+    </g>
+
+    <!-- memory block -->
+    <rect x="412" y="156" width="52" height="6" rx="3" fill="#9aa2ad"/>
+    <rect x="546" y="156" width="42" height="6" rx="3" fill="#c3c9d1"/>
+    <rect x="412" y="170" width="176" height="4" rx="2" fill="#cfd5dc"/>
+    <rect x="412" y="170" width="110" height="4" rx="2" fill="url(#pv-fill)"/>
+
+    <!-- disk block -->
+    <rect x="412" y="194" width="36" height="6" rx="3" fill="#9aa2ad"/>
+    <rect x="546" y="194" width="42" height="6" rx="3" fill="#c3c9d1"/>
+    <rect x="412" y="208" width="176" height="4" rx="2" fill="#cfd5dc"/>
+    <rect x="412" y="208" width="132" height="4" rx="2" fill="url(#pv-warn)"/>
+    <rect x="412" y="222" width="176" height="4" rx="2" fill="#cfd5dc"/>
+    <rect x="412" y="222" width="64" height="4" rx="2" fill="url(#pv-fill)"/>
+  </g>
+
+  <!-- link from the row to the panel -->
+  <path d="M356 181c14 0 20 6 20 6" stroke="#b7bec7" stroke-width="1.5" stroke-dasharray="4 4" fill="none"/>
+  <path d="M360 176l12 11-12 0z" fill="#b7bec7" opacity="0.8"/>
+</svg>

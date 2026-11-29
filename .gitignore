@@ -1,0 +1,14 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+
+# Local logs and scratch files
+*.log
+.DS_Store
+Thumbs.db
+*.tmp
+
+# Editor and tooling state
+.idea/
+.vscode/

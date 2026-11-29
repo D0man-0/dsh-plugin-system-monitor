@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to this plugin are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.1.0] - 2026-11-29
+
+### Changed
+
+- The composer row reports disk **read and write throughput** instead of volume
+  fullness. Fullness stays in the detail panel for every volume.
+- Clicking a volume in the detail panel selects the volume the row reports; the
+  choice is kept in `localStorage` and falls back to the boot volume when that
+  volume disappears.
+
+### Fixed
+
+- GPU load now reflects the busiest GPU engine instead of the `3D` engine only,
+  so compute, copy, and video work no longer read as idle.
+- GPU readings refresh about twice as fast: the sampler keeps a one-second
+  cadence and alternates GPU and disk counter queries across ticks.
+- GPU counter queries read only the fields they use, which cut their cost.
+
+### Added
+
+- Per-engine GPU breakdown (3D, high priority 3D, compute, copy, video decode)
+  in the detail panel.
+- Smoke tests for the Host route, the sampler snapshot, and the browser module.
+
+## [1.0.0] - 2026-11-29
+
+### Added
+
+- Compact CPU, GPU, memory, network, and disk row in the composer dock, with a
+  click-open detail panel (per-core CPU, per-volume disks, per-interface
+  network, GPU memory and temperature).
+- Host sampler served at `GET /api/system-monitor` on the Connection exact
+  Fetch registry, started on the first reading and stopped after two idle
+  minutes.
+- Windows sampler (one long-lived PowerShell process) for network throughput,
+  GPU load, and disk rates; Linux support through `/proc/net/dev` and
+  `nvidia-smi`.
+- English and Russian interface copy, plugin icon, and a single-image detail
+  page.
