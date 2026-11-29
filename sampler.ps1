@@ -20,6 +20,20 @@ if ($env:DSH_SYSMON_ITERATIONS -ne $null) {
   $Iterations = [int]$env:DSH_SYSMON_ITERATIONS
 }
 
+# Sampling policy from the Host: tick period and which counters are worth
+# asking for. Disabled sections skip their queries entirely, so turning GPU or
+# network off in the plugin config really does lower the process cost.
+$IntervalMs = 1000
+if ($env:DSH_SYSMON_INTERVAL_MS -ne $null) {
+  $IntervalMs = [int]$env:DSH_SYSMON_INTERVAL_MS
+}
+if ($IntervalMs -lt 500) { $IntervalMs = 500 }
+if ($IntervalMs -gt 10000) { $IntervalMs = 10000 }
+$GpuEnabled = $true
+if ($env:DSH_SYSMON_GPU -eq '0') { $GpuEnabled = $false }
+$NetEnabled = $true
+if ($env:DSH_SYSMON_NET -eq '0') { $NetEnabled = $false }
+
 function To-Num($value, $fallback) {
   $parsed = 0.0
   if ([double]::TryParse([string]$value, [ref]$parsed)) { return $parsed }
@@ -36,6 +50,8 @@ if ($nvidiaCommand -ne $null) { $nvidia = [string]$nvidiaCommand.Source }
 $adapterName = ''
 $previous = @{}
 $diskIo = @{}
+$gpuMemMb = -1
+$memStamp = [DateTime]::MinValue
 $stamp = [DateTime]::UtcNow
 $tick = 0
 $gpu = $null
@@ -48,41 +64,43 @@ while ($true) {
   $rx = 0.0
   $tx = 0.0
   $interfaces = New-Object System.Collections.ArrayList
-  foreach ($nic in ([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces())) {
-    if ($nic.OperationalStatus -ne $upStatus) { continue }
-    if ($nic.NetworkInterfaceType -eq $loopback) { continue }
-    $key = [string]$nic.Name
-    try {
-      $v4 = $nic.GetIPv4Statistics()
-      $currentRx = [double]$v4.BytesReceived
-      $currentTx = [double]$v4.BytesSent
-    } catch {
-      continue
-    }
-    # IPv6 statistics exist only on newer runtimes: add them when present.
-    if ($nic.PSObject.Methods['GetIPv6Statistics'] -ne $null) {
+  if ($NetEnabled) {
+    foreach ($nic in ([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces())) {
+      if ($nic.OperationalStatus -ne $upStatus) { continue }
+      if ($nic.NetworkInterfaceType -eq $loopback) { continue }
+      $key = [string]$nic.Name
       try {
-        $v6 = $nic.GetIPv6Statistics()
-        $currentRx = $currentRx + [double]$v6.BytesReceived
-        $currentTx = $currentTx + [double]$v6.BytesSent
+        $v4 = $nic.GetIPv4Statistics()
+        $currentRx = [double]$v4.BytesReceived
+        $currentTx = [double]$v4.BytesSent
       } catch {
-        # IPv6 counters unavailable for this adapter: keep the IPv4 figures.
+        continue
       }
-    }
-    if ($previous.ContainsKey($key)) {
-      $dr = $currentRx - [double]$previous[$key][0]
-      $dt = $currentTx - [double]$previous[$key][1]
-      if ($dr -lt 0) { $dr = 0 }
-      if ($dt -lt 0) { $dt = 0 }
-      $rxRate = $dr / $elapsed
-      $txRate = $dt / $elapsed
-      $rx = $rx + $rxRate
-      $tx = $tx + $txRate
-      if ($rxRate -gt 0 -or $txRate -gt 0) {
-        $null = $interfaces.Add(@{ name = $key; rx = [math]::Round($rxRate); tx = [math]::Round($txRate) })
+      # IPv6 statistics exist only on newer runtimes: add them when present.
+      if ($nic.PSObject.Methods['GetIPv6Statistics'] -ne $null) {
+        try {
+          $v6 = $nic.GetIPv6Statistics()
+          $currentRx = $currentRx + [double]$v6.BytesReceived
+          $currentTx = $currentTx + [double]$v6.BytesSent
+        } catch {
+          # IPv6 counters unavailable for this adapter: keep the IPv4 figures.
+        }
       }
+      if ($previous.ContainsKey($key)) {
+        $dr = $currentRx - [double]$previous[$key][0]
+        $dt = $currentTx - [double]$previous[$key][1]
+        if ($dr -lt 0) { $dr = 0 }
+        if ($dt -lt 0) { $dt = 0 }
+        $rxRate = $dr / $elapsed
+        $txRate = $dt / $elapsed
+        $rx = $rx + $rxRate
+        $tx = $tx + $txRate
+        if ($rxRate -gt 0 -or $txRate -gt 0) {
+          $null = $interfaces.Add(@{ name = $key; rx = [math]::Round($rxRate); tx = [math]::Round($txRate) })
+        }
+      }
+      $previous[$key] = @($currentRx, $currentTx)
     }
-    $previous[$key] = @($currentRx, $currentTx)
   }
   $stamp = $now
   $tick = $tick + 1
@@ -102,7 +120,7 @@ while ($true) {
     }
   }
 
-  if ($null -ne $nvidia) {
+  if ($GpuEnabled -and ($null -ne $nvidia)) {
     if (($tick % 2) -eq 0) {
       $gpu = $null
       $raw = @(& $nvidia --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>$null)
@@ -123,7 +141,7 @@ while ($true) {
         }
       }
     }
-  } elseif (($tick % 2) -eq 0) {
+  } elseif ($GpuEnabled -and (($tick % 2) -eq 0)) {
     $gpu = $null
     if ($adapterName -eq '') {
       $video = Get-CimInstance -ClassName Win32_VideoController | Select-Object -First 1
@@ -153,9 +171,15 @@ while ($true) {
         if ($typeUsage -gt $usage) { $usage = $typeUsage }
         if ($typeUsage -ge 0.5) { $engines += @{ name = $key; usage = $typeUsage } }
       }
-      $dedicated = 0.0
-      foreach ($memory in (Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory -Property DedicatedUsage)) {
-        $dedicated = $dedicated + (To-Num $memory.DedicatedUsage 0)
+      # Dedicated memory moves slowly and costs another WMI round trip, so it
+      # is refreshed every 8 seconds instead of on every GPU tick.
+      if ($gpuMemMb -lt 0 -or ($now - $memStamp).TotalSeconds -ge 8) {
+        $dedicated = 0.0
+        foreach ($memory in (Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory -Property DedicatedUsage)) {
+          $dedicated = $dedicated + (To-Num $memory.DedicatedUsage 0)
+        }
+        $gpuMemMb = [math]::Round($dedicated / 1MB)
+        $memStamp = $now
       }
       $label = $adapterName
       if ($label -eq '') { $label = 'GPU' }
@@ -163,7 +187,7 @@ while ($true) {
         available = $true
         name = $label
         usage = $usage
-        memUsedMb = [math]::Round($dedicated / 1MB)
+        memUsedMb = $gpuMemMb
         memTotalMb = 0
         tempC = -1
         source = 'gpu-counters'
@@ -183,10 +207,10 @@ while ($true) {
 
   if ($Iterations -gt 0 -and $tick -ge $Iterations) { break }
 
-  # Keep a one-second cadence regardless of how long the counters took, so a
+  # Hold the configured cadence regardless of how long the counters took, so a
   # slow GPU query never stretches the network rates it shares a tick with.
   $work = ([DateTime]::UtcNow - $now).TotalMilliseconds
-  $sleep = 1000 - [int]$work
+  $sleep = $IntervalMs - [int]$work
   if ($sleep -lt 100) { $sleep = 100 }
   Start-Sleep -Milliseconds $sleep
 }

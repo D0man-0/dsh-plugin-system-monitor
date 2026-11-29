@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-system-monitor",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "CPU, GPU, memory, network, and disk read/write load in the DeepSeek Harness composer dock.",

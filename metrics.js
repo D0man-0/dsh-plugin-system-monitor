@@ -23,8 +23,10 @@ const WINDOWS_LETTERS = ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 
 
 const VOLUME_CACHE_MS = 120_000
 const STALE_SAMPLE_MS = 6_000
+/** Volume usage changes slowly; re-reading every mount costs a syscall each. */
+const DISK_USAGE_CACHE_MS = 5_000
 /** Stop the OS watcher after this long without a reading request. */
-const IDLE_STOP_MS = 120_000
+const IDLE_STOP_MS = 60_000
 
 /**
  * Clamp a number into a range.
@@ -270,9 +272,10 @@ function normalizeSample(raw) {
  * Start the long-lived Windows PowerShell sampler.
  * @param {(sample: ReturnType<typeof normalizeSample>) => void} onSample - receives each normalized line.
  * @param {(reason: string) => void} onFailure - receives the final failure reason.
+ * @param {{ intervalMs: number, gpu: boolean, net: boolean }} policy - tick period and which counters to collect.
  * @returns {() => void} stop function.
  */
-function startWindowsSampler(onSample, onFailure) {
+function startWindowsSampler(onSample, onFailure, policy) {
   let child = null
   let buffer = ''
   let stopped = false
@@ -292,7 +295,16 @@ function startWindowsSampler(onSample, onFailure) {
     try {
       child = spawn('powershell.exe', [
         '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded,
-      ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      ], {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          DSH_SYSMON_INTERVAL_MS: String(policy.intervalMs),
+          DSH_SYSMON_GPU: policy.gpu ? '1' : '0',
+          DSH_SYSMON_NET: policy.net ? '1' : '0',
+        },
+      })
     } catch (error) {
       onFailure(`spawn failed: ${String(error)}`)
       return
@@ -427,14 +439,16 @@ function queryNvidiaSmi(onResult) {
 /**
  * Start the POSIX sampler: Linux interface deltas plus a periodic nvidia-smi read.
  * @param {(sample: ReturnType<typeof normalizeSample>) => void} onSample - receives each normalized sample.
+ * @param {{ intervalMs: number, gpu: boolean, net: boolean }} policy - tick period and which counters to collect.
  * @returns {() => void} stop function.
  */
-function startPosixSampler(onSample) {
+function startPosixSampler(onSample, policy) {
+  const intervalMs = policy.intervalMs
   let previous = null
   let previousAt = Date.now()
   let gpu = null
   let tick = 0
-  const netTimer = IS_LINUX
+  const netTimer = IS_LINUX && policy.net
     ? setInterval(() => {
       const counters = readProcNetDev()
       const now = Date.now()
@@ -463,21 +477,25 @@ function startPosixSampler(onSample) {
       }
       previous = counters
       onSample({ ts: now, net: { rx: Math.round(rx), tx: Math.round(tx), ifaces }, gpu })
-    }, 1000)
+    }, intervalMs)
     : null
+  /** nvidia-smi is read every third tick, the same ratio the Windows path uses. */
   const gpuTimer = setInterval(() => {
+    if (!policy.gpu) return
     tick += 1
     if (tick % 3 !== 0) return
     queryNvidiaSmi((result) => {
       gpu = result
       if (netTimer === null) onSample({ ts: Date.now(), net: null, gpu })
     })
-  }, 1000)
+  }, intervalMs)
   netTimer?.unref?.()
   gpuTimer.unref?.()
-  queryNvidiaSmi((result) => {
-    gpu = result
-  })
+  if (policy.gpu) {
+    queryNvidiaSmi((result) => {
+      gpu = result
+    })
+  }
   return () => {
     if (netTimer !== null) clearInterval(netTimer)
     clearInterval(gpuTimer)
@@ -493,6 +511,10 @@ function startPosixSampler(onSample) {
 export function createSampler(options = {}) {
   const gpuEnabled = options.gpu !== false
   const netEnabled = options.net !== false
+  const intervalMs = Number.isFinite(options.intervalMs)
+    ? Math.min(Math.max(Number(options.intervalMs), 500), 10_000)
+    : 1000
+  const policy = { intervalMs, gpu: gpuEnabled, net: netEnabled }
   const readCpu = createCpuReader()
   const primary = primaryMountPoint()
   let latest = null
@@ -500,6 +522,9 @@ export function createSampler(options = {}) {
   let failure = null
   let stopSampler = null
   let lastAccess = 0
+  let diskRows = null
+  let diskRowsAt = 0
+  let diskRowsKey = ''
 
   const accept = (sample) => {
     if (sample === null) return
@@ -515,8 +540,8 @@ export function createSampler(options = {}) {
     stopSampler = IS_WINDOWS
       ? startWindowsSampler(accept, (reason) => {
         failure = reason
-      })
-      : startPosixSampler(accept)
+      }, policy)
+      : startPosixSampler(accept, policy)
   }
 
   const stopWithRelease = () => {
@@ -537,7 +562,7 @@ export function createSampler(options = {}) {
       latest = null
       latestAt = 0
     }
-  }, 30_000)
+  }, 15_000)
   idleTimer.unref?.()
 
   const snapshot = () => {
@@ -546,8 +571,16 @@ export function createSampler(options = {}) {
     startSampler()
     const fresh = latest !== null && now - latestAt < STALE_SAMPLE_MS
     const mounts = listVolumes(options.volumes, now)
+    const mountsKey = mounts.join('|')
+    // Volume usage moves in megabytes per second at best, so the statfs probe
+    // is cached; the read/write rates below still refresh every request.
+    if (diskRows === null || mountsKey !== diskRowsKey || now - diskRowsAt > DISK_USAGE_CACHE_MS) {
+      diskRows = readDisks(mounts, primary)
+      diskRowsAt = now
+      diskRowsKey = mountsKey
+    }
     const rates = fresh && latest.disks !== null ? latest.disks : null
-    const disks = readDisks(mounts, primary).map((row) => {
+    const disks = diskRows.map((row) => {
       const volumeRates = rates === null ? undefined : rates[row.label]
       return {
         ...row,

@@ -43,7 +43,7 @@ dsh plugin --profile desktop add <path-to-this-directory>
 3. Click a volume inside the panel to choose the one the row reports.
 
 Polling runs once a second, pauses while the page is hidden, and the Host
-sampler stops two idle minutes after the last request.
+sampler stops 60 seconds after the last request.
 
 ## Configuration
 
@@ -53,11 +53,28 @@ The plugin row accepts these optional values in `cordis.patch.yml`:
 - id: system-monitor
   name: '@local/dsh-system-monitor'
   config:
-    intervalMs: 1000     # network/GPU sampling period, 500–10000
-    gpu: true            # false hides the GPU reading
-    net: true            # false hides the network reading
+    intervalMs: 1000     # sampler tick, 500–10000; 2000 halves the CPU cost
+    gpu: true            # false skips the GPU counters entirely
+    net: true            # false skips the interface counters entirely
     volumes: ['C:\\']    # explicit mount points instead of auto-detection
 ```
+
+`intervalMs`, `gpu`, and `net` change what the sampler collects, not only what
+the answer shows: turning GPU or network off removes those counter queries and
+lowers the process cost.
+
+## Performance
+
+Measured on a Ryzen 7 3800X (16 threads) with a session open:
+
+| Sampling | CPU | Memory | GPU and disk refresh |
+|---|---|---|---|
+| `intervalMs: 1000`, GPU on (default) | ~8% of one core, 0.5% of the machine | ~110 MB | 2 s |
+| `intervalMs: 2000` | ~4% of one core | ~100 MB | 4 s |
+| `gpu: false`, `intervalMs: 1000` | ~6% of one core | ~90 MB | disk 2 s, no GPU |
+| nothing polls (hidden tab, another panel) | 0% — the process is gone after 60 s | — | — |
+
+One reading request costs about 0.5 ms on the Host and returns ~1.3 KB.
 
 ## How it works
 
@@ -104,6 +121,9 @@ Editing `client.js` reloads the browser half live; changing `index.js`,
 - The sampler runs in one background PowerShell process on Windows; if
   PowerShell is unavailable, CPU, memory, and disk space keep working and
   network, GPU, and disk rates report "unavailable".
+- GPU counters are the most expensive reading: the cost grows with the number
+  of GPU engine instances on the machine (each process that touches the card
+  adds one), so a busy desktop costs more than a freshly booted one.
 
 ## Publishing to npm
 

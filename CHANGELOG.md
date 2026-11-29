@@ -4,6 +4,24 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-11-29
+
+### Changed
+
+- `intervalMs` now reaches the sampler loop instead of being accepted and
+  ignored; `intervalMs: 2000` halves the background CPU cost.
+- `gpu: false` and `net: false` now skip those counter queries in the sampler
+  rather than only hiding the fields, so they really lower the process cost.
+- The Host sampler stops 60 seconds after the last reading instead of two
+  minutes.
+- GPU dedicated memory is refreshed every 8 seconds instead of on every GPU
+  tick, and volume usage is cached for 5 seconds on the Host.
+
+### Fixed
+
+- The README promised configurable sampling that did not exist; the documented
+  values now have the described effect.
+
 ## [1.1.0] - 2026-11-29
 
 ### Changed

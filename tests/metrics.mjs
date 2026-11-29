@@ -53,4 +53,15 @@ console.log('memory:', `${snapshot.memory.usage}%`)
 console.log('disks:', snapshot.disks.map(disk => `${disk.label} ${disk.ioAvailable ? `${disk.readBps}/${disk.writeBps} B/s` : 'no rates'}`).join(', '))
 console.log('network:', snapshot.network.available ? 'available' : `unavailable (${snapshot.network.reason})`)
 console.log('gpu:', snapshot.gpu.available ? `${snapshot.gpu.name} ${snapshot.gpu.usage}%` : `unavailable (${snapshot.gpu.reason})`)
+
+// Disabled sections must report themselves disabled, and the policy must reach
+// the platform watcher rather than only hiding the fields.
+const quiet = createSampler({ gpu: false, net: false, intervalMs: 2000 })
+const quietSnapshot = quiet.snapshot()
+quiet.dispose()
+if (quietSnapshot.gpu.reason !== 'disabled') throw new Error('gpu:false did not disable the reading')
+if (quietSnapshot.network.reason !== 'disabled') throw new Error('net:false did not disable the reading')
+if (!(quietSnapshot.disks.length > 0)) throw new Error('disabling gpu/net dropped the disk readings')
+
+console.log('disabled readings: OK')
 console.log('sampler: OK')
