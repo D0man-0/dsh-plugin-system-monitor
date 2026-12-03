@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const { createPortal } = require('react-dom')
-    const { useCallback, useEffect, useMemo, useRef, useState } = React
+    const { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } = React
     const h = React.createElement
 
     const NS = 'systemMonitor'
@@ -93,8 +93,8 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-.dsm-root{display:inline-flex;min-width:0;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
-.dsm-pill{display:inline-flex;align-items:center;flex-wrap:wrap;gap:10px;box-sizing:border-box;max-width:100%;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
+.dsm-root{display:inline-flex;flex:0 1 auto;min-width:0;max-width:100%;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
+.dsm-pill{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:10px;box-sizing:border-box;max-width:100%;min-width:0;overflow:hidden;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
 .dsm-pill[aria-expanded='true']{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
 .dsm-pill:disabled{cursor:default}
 @media (hover:hover){.dsm-pill:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
@@ -276,14 +276,14 @@ window.__ModuleLoader__.load({
 
     /**
      * One reading inside the pill row.
-     * @param {{ label: string, value: string, ratio: number | null, empty?: boolean }} props - reading.
+     * @param {{ label: string, value: string, ratio: number | null, empty?: boolean, bars?: boolean }} props - reading.
      * @returns {any} the segment.
      */
-    function Segment({ label, value, ratio, empty }) {
+    function Segment({ label, value, ratio, empty, bars }) {
       const level = ratio === null ? '' : severity(ratio * 100)
       return h('span', { className: 'dsm-seg', 'data-empty': empty === true ? 'true' : undefined },
         h('span', { className: 'dsm-seg-label' }, label),
-        ratio === null ? null : h('span', { className: 'dsm-bar', 'aria-hidden': true },
+        ratio === null || bars === false ? null : h('span', { className: 'dsm-bar', 'aria-hidden': true },
           h('span', {
             className: `dsm-bar-fill${level === '' ? '' : ` ${level}`}`,
             style: { width: `${Math.max(0, Math.min(100, ratio * 100)).toFixed(1)}%` },
@@ -441,6 +441,7 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = useState(false)
       const [anchor, setAnchor] = useState(null)
       const [preferredDisk, setPreferredDisk] = useState(readPreferredDisk)
+      const [tier, setTier] = useState('wide')
       const rootRef = useRef(null)
       const panelRef = useRef(null)
 
@@ -448,6 +449,41 @@ window.__ModuleLoader__.load({
         setPreferredDisk(label)
         writePreferredDisk(label)
       }, [])
+
+      // The dock is a shared row: the session statistics, the context meter,
+      // and this entry compete for it, and a subagent panel is much narrower
+      // than the main window. Measure what is actually left after the
+      // neighbours and drop readings instead of wrapping into a second line.
+      useLayoutEffect(() => {
+        const node = rootRef.current
+        const dock = node?.parentElement
+        if (!dock) return
+        let used = 0
+        let siblings = 0
+        for (const child of dock.children) {
+          if (child === node) continue
+          const width = child.getBoundingClientRect().width
+          if (!(width > 0)) continue
+          used += width
+          siblings += 1
+        }
+        const dockWidth = dock.getBoundingClientRect().width
+        if (!(dockWidth > 0)) return
+        const available = dockWidth - used - 12 * (siblings + 1)
+        const next = available >= 580 ? 'full'
+          : available >= 480 ? 'wide'
+            : available >= 330 ? 'medium'
+              : available >= 175 ? 'small' : 'hidden'
+        setTier((previous) => (previous === next ? previous : next))
+      })
+
+      // Losing the whole entry must also drop its panel: the anchor is gone.
+      useEffect(() => {
+        if (tier === 'hidden' && open) {
+          setOpen(false)
+          setAnchor(null)
+        }
+      }, [tier, open])
 
       useEffect(() => {
         let alive = true
@@ -531,42 +567,58 @@ window.__ModuleLoader__.load({
       }, [anchor])
 
       if (stats === null && error === null) return null
+      // A dock with no room left (a very narrow panel) simply hides the entry
+      // rather than squeezing the readings into the model toolbar below it.
+      if (tier === 'hidden') return null
 
       const offline = stats === null
+      const bars = tier === 'full'
+      const showGpu = tier === 'full' || tier === 'wide' || tier === 'medium'
+      const showNet = tier !== 'small'
+      const showDisk = tier === 'full' || tier === 'wide'
       const segments = []
       let selectedDiskLabel = ''
       if (!offline) {
         const disk = pickDisk(stats.disks, preferredDisk)
         selectedDiskLabel = disk === null ? '' : disk.label
-        segments.push(h(Segment, { key: 'cpu', label: 'CPU', value: `${Math.round(stats.cpu.usage)}%`, ratio: stats.cpu.usage / 100 }))
-        segments.push(h(Segment, {
-          key: 'gpu',
-          label: 'GPU',
-          value: stats.gpu.available === true ? `${Math.round(stats.gpu.usage)}%` : '—',
-          ratio: stats.gpu.available === true ? stats.gpu.usage / 100 : null,
-          empty: stats.gpu.available !== true,
-        }))
-        segments.push(h(Segment, { key: 'ram', label: 'RAM', value: `${Math.round(stats.memory.usage)}%`, ratio: stats.memory.usage / 100 }))
-        segments.push(h(Segment, {
-          key: 'net',
-          label: 'NET',
-          value: stats.network.available === true
-            ? `${formatBytesCompact(stats.network.rxBps + stats.network.txBps)}/s`
-            : '—',
-          ratio: null,
-          empty: stats.network.available !== true,
-        }))
-        segments.push(h(Segment, {
-          key: 'disk',
-          label: t('label.disk'),
-          value: disk === null
-            ? '—'
-            : disk.ioAvailable === true
-              ? `${disk.label} ↓${formatBytesCompact(disk.readBps)} ↑${formatBytesCompact(disk.writeBps)}`
-              : `${disk.label} ${Math.round(disk.usage)}%`,
-          ratio: null,
-          empty: disk === null,
-        }))
+        segments.push(h(Segment, { key: 'cpu', bars, label: 'CPU', value: `${Math.round(stats.cpu.usage)}%`, ratio: stats.cpu.usage / 100 }))
+        if (showGpu) {
+          segments.push(h(Segment, {
+            key: 'gpu',
+            bars,
+            label: 'GPU',
+            value: stats.gpu.available === true ? `${Math.round(stats.gpu.usage)}%` : '—',
+            ratio: stats.gpu.available === true ? stats.gpu.usage / 100 : null,
+            empty: stats.gpu.available !== true,
+          }))
+        }
+        segments.push(h(Segment, { key: 'ram', bars, label: 'RAM', value: `${Math.round(stats.memory.usage)}%`, ratio: stats.memory.usage / 100 }))
+        if (showNet) {
+          segments.push(h(Segment, {
+            key: 'net',
+            bars,
+            label: 'NET',
+            value: stats.network.available === true
+              ? `${formatBytesCompact(stats.network.rxBps + stats.network.txBps)}/s`
+              : '—',
+            ratio: null,
+            empty: stats.network.available !== true,
+          }))
+        }
+        if (showDisk) {
+          segments.push(h(Segment, {
+            key: 'disk',
+            bars,
+            label: t('label.disk'),
+            value: disk === null
+              ? '—'
+              : disk.ioAvailable === true
+                ? `${disk.label} ↓${formatBytesCompact(disk.readBps)} ↑${formatBytesCompact(disk.writeBps)}`
+                : `${disk.label} ${Math.round(disk.usage)}%`,
+            ratio: null,
+            empty: disk === null,
+          }))
+        }
       }
 
       const title = offline ? error : t('pill.hint')

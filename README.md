@@ -18,6 +18,23 @@ readings and opens a detail panel when clicked.
 
 Values above 70% turn amber, above 90% red, in both the row and the panel.
 
+### Narrow panels
+
+The composer dock is shared with the session statistics and the context meter,
+and a subagent panel is much narrower than the main window. The row measures
+what is left for it and drops readings instead of wrapping onto a second line:
+
+| Room left for the row | What it shows |
+|---|---|
+| ~580 px | all five readings with their bars |
+| ~480 px | all five readings, bars off |
+| ~330 px | CPU, GPU, RAM, and network |
+| ~175 px | CPU and RAM |
+| less | the entry hides itself |
+
+The detail panel is unaffected: every reading stays available one click away
+while the row is shown.
+
 ## Install
 
 Requires DeepSeek Harness `0.2.2-rc.5` (Desktop or `dsh web`) and Node.js 20+.

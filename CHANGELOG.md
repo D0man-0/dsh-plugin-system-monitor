@@ -4,6 +4,16 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-03
+
+### Added
+
+- The reading row adapts to the room it actually gets: it measures the dock
+  minus its neighbours and drops readings (bars first, then disk and network,
+  then GPU) instead of wrapping onto a second line, and hides itself when
+  almost nothing is left. Narrow subagent panels no longer push the row into
+  the composer toolbar.
+
 ## [1.2.0] - 2026-11-29
 
 ### Changed

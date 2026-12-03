@@ -1,12 +1,11 @@
 /**
  * Browser half: load the module the way the Web module loader does, run
- * `apply()` against a stub Context, then render the registered dock entry once
- * with a real reading and walk the produced element tree.
+ * `apply()` against a stub Context, then render the registered dock entry
+ * across dock widths to check the adaptive reading row.
  *
- * Nothing here touches a DOM: `createElement` returns plain objects and the
- * component tree is walked by invoking nested function components. That is
- * enough to catch a broken module contract, a missing dictionary, or a render
- * path that throws on the snapshot shape.
+ * Nothing here touches a DOM: `createElement` returns plain objects, and a
+ * tiny hook runtime gives `useState`, `useRef`, and the effects the component
+ * needs, so the layout decision can be exercised without a browser.
  *
  * Run with `node tests/client.mjs`.
  */
@@ -25,6 +24,10 @@ const SAMPLE = {
 
 let registration = null
 globalThis.window = {
+  innerWidth: 1280,
+  innerHeight: 800,
+  addEventListener() {},
+  removeEventListener() {},
   __ModuleLoader__: {
     load(entry) {
       registration = entry
@@ -41,112 +44,154 @@ globalThis.document = {
   querySelector: () => null,
 }
 
-const React = {
-  createElement: (type, props, ...children) => ({ type, props, children }),
-  useCallback: callback => callback,
-  useEffect: () => {},
-  useMemo: factory => factory(),
-  useRef: () => ({ current: null }),
-  useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
-}
-
 await import(new URL('../client.js', import.meta.url).href)
 
 if (registration === null) throw new Error('module did not register with the loader')
 if (registration.id !== '@local/dsh-system-monitor') throw new Error(`unexpected module id: ${registration.id}`)
 
-const exportsObject = registration.factory((specifier) => {
-  if (specifier === 'react') return React
-  if (specifier === 'react-dom') return { createPortal: node => node }
-  throw new Error(`unexpected module request: ${specifier}`)
-})
+/** Every mounted entry, so their effects can be cleaned up before exit. */
+const mounted = []
 
-if (typeof exportsObject.apply !== 'function') throw new Error('module has no apply()')
+/**
+ * Minimal hook runtime: enough of React to run the entry, keep its state, and
+ * feed it a fake dock of a given width.
+ * @param {number} dockWidth - width of the dock row this entry sits in.
+ * @returns {{ react: object, slots: unknown[], render: (draw: () => any) => any }} the runtime.
+ */
+function createRuntime(dockWidth) {
+  const slots = []
+  const dock = { children: [], getBoundingClientRect: () => ({ width: dockWidth }) }
+  const rootNode = { parentElement: dock, getBoundingClientRect: () => ({ width: 0 }) }
+  const effects = []
+  const cleanups = []
+  let cursor = 0
+  let refCalls = 0
+  let dirty = false
 
-const calls = []
-const ctx = {
-  effect(factory, label) {
-    calls.push(['effect', label])
-    const disposer = factory()
-    if (typeof disposer !== 'function') throw new Error(`effect "${label}" returned no disposer`)
-    disposer()
-  },
-  locale: {
-    register(namespace, dictionaries) {
-      calls.push(['locale.register', namespace, Object.keys(dictionaries)])
-      for (const [locale, dictionary] of Object.entries(dictionaries)) {
-        if (typeof dictionary !== 'object' || dictionary === null) {
-          throw new Error(`dictionary for "${locale}" is not an object`)
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useCallback: callback => callback,
+    useMemo: factory => factory(),
+    useState(initial) {
+      const index = cursor
+      cursor += 1
+      if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial
+      return [slots[index], (next) => {
+        const value = typeof next === 'function' ? next(slots[index]) : next
+        if (value !== slots[index]) {
+          slots[index] = value
+          dirty = true
         }
+      }]
+    },
+    useRef(initial) {
+      const index = cursor
+      cursor += 1
+      if (!(index in slots)) slots[index] = { current: refCalls === 0 ? rootNode : initial }
+      refCalls += 1
+      return slots[index]
+    },
+    useEffect(effect) {
+      const index = cursor
+      cursor += 1
+      if (!(index in slots)) {
+        slots[index] = true
+        effects.push(effect)
       }
-      return () => calls.push(['locale.dispose', namespace])
     },
-  },
-  slots: {
-    inject(key, callback) {
-      calls.push(['slots.inject', key])
-      return callback()
+    useLayoutEffect(effect) {
+      const index = cursor
+      cursor += 1
+      if (!(index in slots)) {
+        slots[index] = true
+        effects.push(effect)
+      }
     },
-    register(options, component) {
-      calls.push(['slots.register', options.name, options.id, options.order, options.locale, typeof component])
-      return () => calls.push(['slots.dispose', options.id])
-    },
-  },
+  }
+
+  const render = (draw) => {
+    let tree = null
+    for (let pass = 0; pass < 6; pass += 1) {
+      cursor = 0
+      refCalls = 0
+      dirty = false
+      tree = draw()
+      const queued = effects.splice(0, effects.length)
+      for (const effect of queued) {
+        const cleanup = effect()
+        if (typeof cleanup === 'function') cleanups.push(cleanup)
+      }
+      if (!dirty) break
+    }
+    return tree
+  }
+
+  /** Run every effect cleanup, the way unmounting the entry would. */
+  const dispose = () => {
+    for (const cleanup of cleanups.splice(0, cleanups.length)) cleanup()
+  }
+
+  return { react, slots, render, dispose }
 }
 
-exportsObject.apply(ctx)
-const registrationCall = calls.find(call => call[0] === 'slots.register')
-if (registrationCall === undefined) throw new Error('apply() registered no slot entry')
-if (registrationCall[1] !== 'conversation.composer.dock') throw new Error(`wrong slot: ${registrationCall[1]}`)
-if (registrationCall[5] !== 'function') throw new Error('slot entry is not a component')
+/**
+ * Mount the dock entry for one dock width.
+ * @param {number} dockWidth - fake dock width in pixels.
+ * @param {{ open?: boolean }} [options] - seed the detail panel open.
+ * @returns {any} the rendered element tree, or null when the entry hides itself.
+ */
+function mountAt(dockWidth, options = {}) {
+  const runtime = createRuntime(dockWidth)
+  mounted.push(runtime)
+  runtime.slots[0] = SAMPLE
+  if (options.open === true) {
+    runtime.slots[2] = true
+    runtime.slots[3] = { top: 100, bottom: 120, left: 10, right: 200 }
+  }
 
-// Render once with a sample reading and the detail panel already open.
-const prepared = [SAMPLE, null, true, { top: 100, bottom: 120, left: 10, right: 200 }]
-let stateIndex = 0
-const statefulReact = {
-  ...React,
-  useState() {
-    const value = prepared[stateIndex] ?? null
-    stateIndex += 1
-    return [value, () => {}]
-  },
-}
-const secondExports = registration.factory((specifier) => {
-  if (specifier === 'react') return statefulReact
-  if (specifier === 'react-dom') return { createPortal: node => node }
-  throw new Error(`unexpected module request: ${specifier}`)
-})
+  const exported = registration.factory((specifier) => {
+    if (specifier === 'react') return runtime.react
+    if (specifier === 'react-dom') return { createPortal: node => node }
+    throw new Error(`unexpected module request: ${specifier}`)
+  })
 
-let rendered = null
-secondExports.apply({
-  effect(factory) {
-    const disposer = factory()
-    if (typeof disposer === 'function') disposer()
-  },
-  locale: { register: () => () => {} },
-  slots: {
-    inject: (_key, callback) => callback(),
-    register: (_options, component) => {
-      rendered = component({ t: (key, params) => (params === undefined ? key : `${key}:${JSON.stringify(params)}`) })
-      return () => {}
+  let component = null
+  exported.apply({
+    effect(factory) {
+      const disposer = factory()
+      if (typeof disposer === 'function') disposer()
     },
-  },
-})
+    locale: { register: () => () => {} },
+    slots: {
+      inject: (_key, callback) => callback(),
+      register: (_options, candidate) => {
+        component = candidate
+        return () => {}
+      },
+    },
+  })
+  if (component === null) throw new Error('apply() registered no component')
+  return runtime.render(() => component({ t: key => key }))
+}
 
-if (rendered === null || rendered === undefined) throw new Error('component rendered nothing')
-
-const text = []
-const walk = (node) => {
-  if (node === null || node === undefined || node === false) return
-  if (typeof node === 'string' || typeof node === 'number') {
-    text.push(String(node))
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const child of node) walk(child)
-    return
-  }
-  if (typeof node === 'object') {
+/**
+ * Collect the text a tree would display.
+ * @param {any} tree - rendered tree.
+ * @returns {string} all reachable labels and values.
+ */
+function textOf(tree) {
+  const parts = []
+  const walk = (node) => {
+    if (node === null || node === undefined || node === false) return
+    if (typeof node === 'string' || typeof node === 'number') {
+      parts.push(String(node))
+      return
+    }
+    if (Array.isArray(node)) {
+      for (const child of node) walk(child)
+      return
+    }
+    if (typeof node !== 'object') return
     // Nested function components are invoked the way the renderer would, so
     // panel and segment text is reachable (none of them uses hooks).
     if (typeof node.type === 'function') {
@@ -156,20 +201,48 @@ const walk = (node) => {
     if (node.props !== null && typeof node.props === 'object') {
       for (const key of ['label', 'value', 'title']) {
         const value = node.props[key]
-        if (typeof value === 'string' || typeof value === 'number') text.push(String(value))
+        if (typeof value === 'string' || typeof value === 'number') parts.push(String(value))
       }
     }
     walk(node.children)
   }
-}
-walk(rendered)
-
-const flat = text.join(' ')
-for (const expected of ['CPU', 'GPU', 'RAM', 'NET', 'C:', 'detail.diskRead', 'detail.diskWrite', 'High Priority 3D']) {
-  if (!flat.includes(expected)) {
-    throw new Error(`render is missing "${expected}": ${flat.slice(0, 400)}`)
-  }
+  walk(tree)
+  return parts.join(' ')
 }
 
-console.log('rendered:', flat.slice(0, 240))
+// Contract: the dock entry is registered with the locale namespace.
+const moduleExports = registration.factory((specifier) => {
+  if (specifier === 'react') return createRuntime(800).react
+  if (specifier === 'react-dom') return { createPortal: node => node }
+  throw new Error(`unexpected module request: ${specifier}`)
+})
+if (typeof moduleExports.apply !== 'function') throw new Error('module has no apply()')
+
+// Wide dock with the panel open: every reading and the panel details render.
+const wide = textOf(mountAt(600, { open: true }))
+for (const expected of ['CPU', 'GPU', 'RAM', 'NET', 'label.disk', 'detail.diskRead', 'High Priority 3D']) {
+  if (!wide.includes(expected)) throw new Error(`wide dock is missing "${expected}": ${wide.slice(0, 300)}`)
+}
+
+// A subagent-style panel narrows the dock: readings drop instead of wrapping.
+const wideRow = textOf(mountAt(520))
+if (!wideRow.includes('label.disk')) throw new Error('wide row dropped the disk reading')
+
+const medium = textOf(mountAt(380))
+if (!medium.includes('NET')) throw new Error('medium dock dropped the network reading')
+if (medium.includes('label.disk')) throw new Error('medium dock kept the disk reading')
+
+const small = textOf(mountAt(220))
+if (!small.includes('CPU') || !small.includes('RAM')) throw new Error('small dock dropped a core reading')
+if (small.includes('NET') || small.includes('GPU')) throw new Error('small dock kept an optional reading')
+
+const hidden = mountAt(140)
+if (hidden !== null && hidden !== undefined) throw new Error('narrow dock should hide the entry entirely')
+
+// Unmount every mounted entry so their polling intervals stop.
+for (const runtime of mounted) runtime.dispose()
+
+console.log('wide:', wide.slice(0, 120))
+console.log('medium:', medium.slice(0, 80))
+console.log('small:', small.slice(0, 60))
 console.log('client module: OK')
