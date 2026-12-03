@@ -28,6 +28,7 @@ globalThis.window = {
   innerHeight: 800,
   addEventListener() {},
   removeEventListener() {},
+  getComputedStyle: () => ({ display: 'flex' }),
   __ModuleLoader__: {
     load(entry) {
       registration = entry
@@ -52,11 +53,14 @@ if (registration.id !== '@local/dsh-system-monitor') throw new Error(`unexpected
 /** Every mounted entry, so their effects can be cleaned up before exit. */
 const mounted = []
 
+/** Natural content width of each tier, standing in for the rendered probes. */
+const PROBE_WIDTHS = { full: 530, wide: 443, medium: 294, small: 164 }
+
 /**
  * Minimal hook runtime: enough of React to run the entry, keep its state, and
  * feed it a fake dock of a given width.
  * @param {number} dockWidth - width of the dock row this entry sits in.
- * @returns {{ react: object, slots: unknown[], render: (draw: () => any) => any }} the runtime.
+ * @returns {{ react: object, slots: unknown[], render: (draw: () => any) => any, dispose: () => void }} the runtime.
  */
 function createRuntime(dockWidth) {
   const slots = []
@@ -69,7 +73,17 @@ function createRuntime(dockWidth) {
   let dirty = false
 
   const react = {
-    createElement: (type, props, ...children) => ({ type, props, children }),
+    createElement: (type, props, ...children) => {
+      // Stand in for the commit phase: measuring probes expose their width
+      // through the ref the component reads right after the render.
+      if (props !== null && typeof props === 'object'
+        && props.className === 'dsm-pill dsm-probe'
+        && props.ref !== null && typeof props.ref === 'object') {
+        const width = PROBE_WIDTHS[props['data-tier']]
+        props.ref.current = { getBoundingClientRect: () => ({ width: width ?? 0 }) }
+      }
+      return { type, props, children }
+    },
     useCallback: callback => callback,
     useMemo: factory => factory(),
     useState(initial) {
@@ -192,6 +206,10 @@ function textOf(tree) {
       return
     }
     if (typeof node !== 'object') return
+    // Measuring probes are invisible and aria-hidden: they are not part of what
+    // the user sees, so their text must not count.
+    if (node.props !== null && typeof node.props === 'object'
+      && typeof node.props.className === 'string' && node.props.className.includes('dsm-probe')) return
     // Nested function components are invoked the way the renderer would, so
     // panel and segment text is reachable (none of them uses hooks).
     if (typeof node.type === 'function') {
@@ -224,8 +242,9 @@ for (const expected of ['CPU', 'GPU', 'RAM', 'NET', 'label.disk', 'detail.diskRe
   if (!wide.includes(expected)) throw new Error(`wide dock is missing "${expected}": ${wide.slice(0, 300)}`)
 }
 
-// A subagent-style panel narrows the dock: readings drop instead of wrapping.
-const wideRow = textOf(mountAt(520))
+// A subagent-style panel narrows the dock: readings drop instead of being
+// squeezed, and the tier ladder follows the probe widths above.
+const wideRow = textOf(mountAt(500))
 if (!wideRow.includes('label.disk')) throw new Error('wide row dropped the disk reading')
 
 const medium = textOf(mountAt(380))
@@ -236,8 +255,8 @@ const small = textOf(mountAt(220))
 if (!small.includes('CPU') || !small.includes('RAM')) throw new Error('small dock dropped a core reading')
 if (small.includes('NET') || small.includes('GPU')) throw new Error('small dock kept an optional reading')
 
-const hidden = mountAt(140)
-if (hidden !== null && hidden !== undefined) throw new Error('narrow dock should hide the entry entirely')
+const hidden = textOf(mountAt(150))
+if (hidden.trim() !== '') throw new Error(`narrow dock still shows a reading: ${hidden}`)
 
 // Unmount every mounted entry so their polling intervals stop.
 for (const runtime of mounted) runtime.dispose()

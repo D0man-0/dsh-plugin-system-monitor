@@ -93,14 +93,15 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-.dsm-root{display:inline-flex;flex:0 1 auto;min-width:0;max-width:100%;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
+.dsm-root{display:inline-flex;position:relative;flex:0 1 auto;min-width:0;max-width:100%;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
+.dsm-probe{position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;max-width:none!important;overflow:visible!important;flex:none}
 .dsm-pill{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:10px;box-sizing:border-box;max-width:100%;min-width:0;overflow:hidden;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
 .dsm-pill[aria-expanded='true']{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
 .dsm-pill:disabled{cursor:default}
 @media (hover:hover){.dsm-pill:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
 .dsm-glyph{display:inline-flex;align-items:center;justify-content:center;flex:none;width:14px;height:14px}
 .dsm-glyph svg{display:block;width:14px;height:14px}
-.dsm-seg{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.dsm-seg{display:inline-flex;align-items:center;gap:5px;min-width:0;flex:0 0 auto}
 .dsm-seg-label{color:var(--dsw-alias-label-tertiary)}
 .dsm-bar{position:relative;display:inline-block;width:26px;height:3px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);overflow:hidden;flex:none}
 .dsm-bar-fill{position:absolute;top:0;bottom:0;left:0;border-radius:999px;background:var(--dsw-alias-label-tertiary);transition:width .4s ease}
@@ -431,6 +432,102 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Readings shown at one tier, widest first. Each tier is a strict suffix of
+     * the one above, so the row only ever loses readings, never reorders them.
+     */
+    const TIERS = ['full', 'wide', 'medium', 'small']
+
+    /**
+     * Build the readings for one tier.
+     * @param {string} tier - layout tier.
+     * @param {any} stats - host reading.
+     * @param {(key: string, params?: object) => string} t - translate function.
+     * @param {string | null} preferredDisk - remembered volume label.
+     * @returns {{ segments: any[], selectedDiskLabel: string }} the row content.
+     */
+    function buildSegments(tier, stats, t, preferredDisk) {
+      const bars = tier === 'full'
+      const showGpu = tier === 'full' || tier === 'wide' || tier === 'medium'
+      const showNet = tier !== 'small'
+      const showDisk = tier === 'full' || tier === 'wide'
+      const disk = pickDisk(stats.disks, preferredDisk)
+      const segments = [
+        h(Segment, { key: 'cpu', bars, label: 'CPU', value: `${Math.round(stats.cpu.usage)}%`, ratio: stats.cpu.usage / 100 }),
+      ]
+      if (showGpu) {
+        segments.push(h(Segment, {
+          key: 'gpu',
+          bars,
+          label: 'GPU',
+          value: stats.gpu.available === true ? `${Math.round(stats.gpu.usage)}%` : '—',
+          ratio: stats.gpu.available === true ? stats.gpu.usage / 100 : null,
+          empty: stats.gpu.available !== true,
+        }))
+      }
+      segments.push(h(Segment, { key: 'ram', bars, label: 'RAM', value: `${Math.round(stats.memory.usage)}%`, ratio: stats.memory.usage / 100 }))
+      if (showNet) {
+        segments.push(h(Segment, {
+          key: 'net',
+          bars,
+          label: 'NET',
+          value: stats.network.available === true
+            ? `${formatBytesCompact(stats.network.rxBps + stats.network.txBps)}/s`
+            : '—',
+          ratio: null,
+          empty: stats.network.available !== true,
+        }))
+      }
+      if (showDisk) {
+        segments.push(h(Segment, {
+          key: 'disk',
+          bars,
+          label: t('label.disk'),
+          value: disk === null
+            ? '—'
+            : disk.ioAvailable === true
+              ? `${disk.label} ↓${formatBytesCompact(disk.readBps)} ↑${formatBytesCompact(disk.writeBps)}`
+              : `${disk.label} ${Math.round(disk.usage)}%`,
+          ratio: null,
+          empty: disk === null,
+        }))
+      }
+      return { segments, selectedDiskLabel: disk === null ? '' : disk.label }
+    }
+
+    /**
+     * The flex row this entry is laid out in: the renderer wraps every outlet
+     * in a `display: contents` anchor, so walk out of those wrappers.
+     * @param {HTMLElement} node - this entry's root element.
+     * @returns {HTMLElement | null} the row container.
+     */
+    function readingRow(node) {
+      let element = node.parentElement
+      while (element !== null && window.getComputedStyle(element).display === 'contents') {
+        element = element.parentElement
+      }
+      return element
+    }
+
+    /**
+     * Flex items of a row, looking through `display: contents` wrappers.
+     * @param {HTMLElement} container - row container.
+     * @param {HTMLElement[]} [into] - accumulator.
+     * @returns {HTMLElement[]} the laid-out items.
+     */
+    function layoutItems(container, into = []) {
+      for (const child of container.children) {
+        const display = window.getComputedStyle(child).display
+        if (display === 'contents') {
+          layoutItems(child, into)
+          continue
+        }
+        if (display === 'none') continue
+        into.push(child)
+      }
+      return into
+    }
+
+    /**
      * Composer-dock entry: compact readings plus their detail panel.
      * @param {{ t: (key: string, params?: object) => string }} props - slot inputs.
      * @returns {any} the element.
@@ -444,36 +541,47 @@ window.__ModuleLoader__.load({
       const [tier, setTier] = useState('wide')
       const rootRef = useRef(null)
       const panelRef = useRef(null)
+      // One measuring stand-in per tier, created once for the entry's lifetime.
+      const probeRefs = useMemo(() => ({
+        full: { current: null },
+        wide: { current: null },
+        medium: { current: null },
+        small: { current: null },
+      }), [])
 
       const selectDisk = useCallback((label) => {
         setPreferredDisk(label)
         writePreferredDisk(label)
       }, [])
 
-      // The dock is a shared row: the session statistics, the context meter,
-      // and this entry compete for it, and a subagent panel is much narrower
-      // than the main window. Measure what is actually left after the
-      // neighbours and drop readings instead of wrapping into a second line.
+      // The composer dock is one flex row shared with the session statistics,
+      // the context meter, and whatever else a panel adds; a subagent panel is
+      // far narrower than the main window. Measure the room this entry really
+      // gets and drop readings instead of letting the segments be crushed.
       useLayoutEffect(() => {
         const node = rootRef.current
-        const dock = node?.parentElement
-        if (!dock) return
-        let used = 0
-        let siblings = 0
-        for (const child of dock.children) {
-          if (child === node) continue
-          const width = child.getBoundingClientRect().width
-          if (!(width > 0)) continue
-          used += width
-          siblings += 1
-        }
+        if (!node) return
+        const dock = readingRow(node)
+        if (dock === null) return
         const dockWidth = dock.getBoundingClientRect().width
         if (!(dockWidth > 0)) return
-        const available = dockWidth - used - 12 * (siblings + 1)
-        const next = available >= 580 ? 'full'
-          : available >= 480 ? 'wide'
-            : available >= 330 ? 'medium'
-              : available >= 175 ? 'small' : 'hidden'
+        let used = 0
+        let neighbours = 0
+        for (const item of layoutItems(dock)) {
+          if (item === node) continue
+          used += item.getBoundingClientRect().width
+          neighbours += 1
+        }
+        // The dock is `gap: 12px`, so one gap sits between each pair of items.
+        const available = dockWidth - used - neighbours * 12
+        const widthOf = (key) => {
+          const probe = probeRefs[key].current
+          return probe === null ? Number.POSITIVE_INFINITY : probe.getBoundingClientRect().width
+        }
+        const next = available >= widthOf('full') ? 'full'
+          : available >= widthOf('wide') ? 'wide'
+            : available >= widthOf('medium') ? 'medium'
+              : available >= widthOf('small') ? 'small' : 'hidden'
         setTier((previous) => (previous === next ? previous : next))
       })
 
@@ -567,77 +675,46 @@ window.__ModuleLoader__.load({
       }, [anchor])
 
       if (stats === null && error === null) return null
-      // A dock with no room left (a very narrow panel) simply hides the entry
-      // rather than squeezing the readings into the model toolbar below it.
-      if (tier === 'hidden') return null
 
       const offline = stats === null
-      const bars = tier === 'full'
-      const showGpu = tier === 'full' || tier === 'wide' || tier === 'medium'
-      const showNet = tier !== 'small'
-      const showDisk = tier === 'full' || tier === 'wide'
-      const segments = []
-      let selectedDiskLabel = ''
-      if (!offline) {
-        const disk = pickDisk(stats.disks, preferredDisk)
-        selectedDiskLabel = disk === null ? '' : disk.label
-        segments.push(h(Segment, { key: 'cpu', bars, label: 'CPU', value: `${Math.round(stats.cpu.usage)}%`, ratio: stats.cpu.usage / 100 }))
-        if (showGpu) {
-          segments.push(h(Segment, {
-            key: 'gpu',
-            bars,
-            label: 'GPU',
-            value: stats.gpu.available === true ? `${Math.round(stats.gpu.usage)}%` : '—',
-            ratio: stats.gpu.available === true ? stats.gpu.usage / 100 : null,
-            empty: stats.gpu.available !== true,
-          }))
-        }
-        segments.push(h(Segment, { key: 'ram', bars, label: 'RAM', value: `${Math.round(stats.memory.usage)}%`, ratio: stats.memory.usage / 100 }))
-        if (showNet) {
-          segments.push(h(Segment, {
-            key: 'net',
-            bars,
-            label: 'NET',
-            value: stats.network.available === true
-              ? `${formatBytesCompact(stats.network.rxBps + stats.network.txBps)}/s`
-              : '—',
-            ratio: null,
-            empty: stats.network.available !== true,
-          }))
-        }
-        if (showDisk) {
-          segments.push(h(Segment, {
-            key: 'disk',
-            bars,
-            label: t('label.disk'),
-            value: disk === null
-              ? '—'
-              : disk.ioAvailable === true
-                ? `${disk.label} ↓${formatBytesCompact(disk.readBps)} ↑${formatBytesCompact(disk.writeBps)}`
-                : `${disk.label} ${Math.round(disk.usage)}%`,
-            ratio: null,
-            empty: disk === null,
-          }))
-        }
-      }
-
-      const title = offline ? error : t('pill.hint')
-
-      return h('div', { className: 'dsm-root', ref: rootRef },
-        h('button', {
-          type: 'button',
-          className: 'dsm-pill',
-          'data-system-monitor': '',
-          'aria-label': offline ? `${t('pill.aria')}: ${t('state.offline')}` : t('pill.aria'),
-          'aria-expanded': open,
-          disabled: offline,
-          title: title ?? undefined,
-          onClick: toggle,
+      const built = offline ? { segments: [], selectedDiskLabel: '' } : buildSegments(tier, stats, t, preferredDisk)
+      // Hidden probes report how much room each tier needs without occupying
+      // any: they are absolutely positioned and invisible, so a tier decision
+      // never depends on the layout it is producing.
+      const probes = offline ? null : TIERS.map((key) => {
+        const candidate = key === tier ? built : buildSegments(key, stats, t, preferredDisk)
+        return h('span', {
+          key,
+          ref: probeRefs[key],
+          className: 'dsm-pill dsm-probe',
+          'data-tier': key,
+          'aria-hidden': true,
         },
           h('span', { className: 'dsm-glyph' }, h(Glyph)),
-          offline
-            ? h('span', { className: 'dsm-value' }, t('state.offline'))
-            : segments),
+          candidate.segments)
+      })
+
+      const title = offline ? error : t('pill.hint')
+      const showRow = offline || tier !== 'hidden'
+
+      return h('div', { className: 'dsm-root', ref: rootRef, 'data-tier': offline ? 'offline' : tier },
+        probes,
+        showRow
+          ? h('button', {
+            type: 'button',
+            className: 'dsm-pill',
+            'data-system-monitor': '',
+            'aria-label': offline ? `${t('pill.aria')}: ${t('state.offline')}` : t('pill.aria'),
+            'aria-expanded': open,
+            disabled: offline,
+            title: title ?? undefined,
+            onClick: toggle,
+          },
+            h('span', { className: 'dsm-glyph' }, h(Glyph)),
+            offline
+              ? h('span', { className: 'dsm-value' }, t('state.offline'))
+              : built.segments)
+          : null,
         open && stats !== null && panelStyle !== null
           ? createPortal(h('div', {
             className: 'dsm-panel',
@@ -646,7 +723,7 @@ window.__ModuleLoader__.load({
             'aria-label': t('detail.aria'),
             style: panelStyle,
             onPointerDown: (event) => event.stopPropagation(),
-          }, h(DetailPanel, { stats, selectedDisk: selectedDiskLabel, onSelectDisk: selectDisk, t })), document.body)
+          }, h(DetailPanel, { stats, selectedDisk: built.selectedDiskLabel, onSelectDisk: selectDisk, t })), document.body)
           : null)
     }
 

@@ -22,7 +22,9 @@ Values above 70% turn amber, above 90% red, in both the row and the panel.
 
 The composer dock is shared with the session statistics and the context meter,
 and a subagent panel is much narrower than the main window. The row measures
-what is left for it and drops readings instead of wrapping onto a second line:
+the room it actually gets — the dock row minus the other entries and their gaps
+— and renders the widest tier that fits, so readings are dropped instead of
+being squeezed or wrapped onto a second line:
 
 | Room left for the row | What it shows |
 |---|---|

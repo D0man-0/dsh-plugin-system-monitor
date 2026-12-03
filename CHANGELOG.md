@@ -4,6 +4,18 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-03
+
+### Fixed
+
+- The row measured its own wrapper instead of the shared dock row, so in a
+  subagent panel it still believed it had room and got squeezed until the
+  labels collided (`CPGPURAMET`). It now steps out of the renderer's
+  `display: contents` anchors, measures the real flex row, and compares that
+  room against the natural width of each tier, kept in invisible probes.
+- Segments no longer shrink into each other: a reading is dropped, or the tail
+  is clipped, but labels never overlap.
+
 ## [1.3.0] - 2026-12-03
 
 ### Added
