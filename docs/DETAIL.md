@@ -1,1 +1,1 @@
-![Five load readings under the composer card and the detail panel they open](preview.svg)
+![The reading row under the DeepSeek Harness composer](preview.png)

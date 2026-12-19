@@ -14,7 +14,7 @@
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2ea44f">
 </p>
 
-![Readings in the composer dock and the detail panel they open](docs/preview.svg)
+![The reading row under the DeepSeek Harness composer](docs/preview.png)
 
 ## Features
 
