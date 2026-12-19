@@ -34,6 +34,30 @@ if ($env:DSH_SYSMON_GPU -eq '0') { $GpuEnabled = $false }
 $NetEnabled = $true
 if ($env:DSH_SYSMON_NET -eq '0') { $NetEnabled = $false }
 
+# Windows keeps a child process alive when its parent dies, and the Host can
+# die without disposing the plugin (app update, crash, force kill). Without a
+# parent check this loop would outlive its Host and burn CPU forever. The Host
+# passes its own pid; a missing pid (manual run) keeps the check off.
+$ParentPid = 0
+if ($env:DSH_SYSMON_PARENT_PID -ne $null) {
+  $ParentPid = [int]$env:DSH_SYSMON_PARENT_PID
+  if ($ParentPid -le 0) { $ParentPid = 0 }
+}
+
+function Test-ParentAlive {
+  if ($ParentPid -le 0) { return $true }
+  $parentProcess = $null
+  try {
+    $parentProcess = [System.Diagnostics.Process]::GetProcessById($ParentPid)
+    if ($parentProcess -eq $null) { return $false }
+    return (-not $parentProcess.HasExited)
+  } catch {
+    return $false
+  } finally {
+    if ($parentProcess -ne $null) { $parentProcess.Dispose() }
+  }
+}
+
 function To-Num($value, $fallback) {
   $parsed = 0.0
   if ([double]::TryParse([string]$value, [ref]$parsed)) { return $parsed }
@@ -57,6 +81,7 @@ $tick = 0
 $gpu = $null
 
 while ($true) {
+  if (-not (Test-ParentAlive)) { break }
   $now = [DateTime]::UtcNow
   $elapsed = ($now - $stamp).TotalSeconds
   if ($elapsed -lt 0.2) { $elapsed = 0.2 }
@@ -202,8 +227,13 @@ while ($true) {
     gpu = $gpu
     disks = $diskIo
   }
-  [Console]::Out.WriteLine((ConvertTo-Json -InputObject $payload -Compress -Depth 6))
-  [Console]::Out.Flush()
+  # A closed output pipe means the Host is gone: stop instead of sampling on.
+  try {
+    [Console]::Out.WriteLine((ConvertTo-Json -InputObject $payload -Compress -Depth 6))
+    [Console]::Out.Flush()
+  } catch {
+    break
+  }
 
   if ($Iterations -gt 0 -and $tick -ge $Iterations) { break }
 

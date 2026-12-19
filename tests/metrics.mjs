@@ -6,7 +6,8 @@
  *
  * Run with `node tests/metrics.mjs`.
  */
-import { createSampler, listVolumes, readDisks, readMemory } from '../metrics.js'
+import { readFileSync } from 'node:fs'
+import { createSampler, listVolumes, readDisks, readMemory, windowsSamplerEnv } from '../metrics.js'
 
 const memory = readMemory()
 if (!(memory.total > 0)) throw new Error('memory total is zero')
@@ -64,4 +65,19 @@ if (quietSnapshot.network.reason !== 'disabled') throw new Error('net:false did 
 if (!(quietSnapshot.disks.length > 0)) throw new Error('disabling gpu/net dropped the disk readings')
 
 console.log('disabled readings: OK')
+
+// The Windows sampler must be told its parent pid, and the script must check
+// it: a Host that dies without disposing the plugin would otherwise leave the
+// PowerShell process sampling forever (an orphan that keeps burning CPU).
+const env = windowsSamplerEnv({ intervalMs: 2000, gpu: false, net: true }, 4242, { PATH: 'x' })
+if (env.DSH_SYSMON_PARENT_PID !== '4242') throw new Error('parent pid is not passed to the sampler')
+if (env.DSH_SYSMON_INTERVAL_MS !== '2000') throw new Error('interval is not passed to the sampler')
+if (env.DSH_SYSMON_GPU !== '0' || env.DSH_SYSMON_NET !== '1') throw new Error('gpu/net policy is not passed')
+if (env.PATH !== 'x') throw new Error('the inherited environment is dropped')
+
+const script = readFileSync(new URL('../sampler.ps1', import.meta.url), 'utf8')
+for (const marker of ['DSH_SYSMON_PARENT_PID', 'Test-ParentAlive', 'GetProcessById']) {
+  if (!script.includes(marker)) throw new Error(`sampler.ps1 lost its parent-liveness check: ${marker}`)
+}
+console.log('parent liveness: OK')
 console.log('sampler: OK')

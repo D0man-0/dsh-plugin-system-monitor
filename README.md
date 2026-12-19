@@ -108,6 +108,12 @@ The route is registered on the Connection Fetch registry, so only an
 authenticated page of this Host can read it; the readings never leave the
 machine.
 
+The Windows sampler is tied to the Host that started it: the Host passes its
+pid in `DSH_SYSMON_PARENT_PID`, the script exits within one tick after that
+process is gone, and a closed output pipe also ends it. A Host crash, force
+quit, or update therefore cannot leave an orphan PowerShell process sampling
+in the background.
+
 ## Development
 
 ```sh

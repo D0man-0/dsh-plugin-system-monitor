@@ -269,6 +269,26 @@ function normalizeSample(raw) {
 }
 
 /**
+ * Environment handed to the Windows sampler process.
+ * The parent pid lets the script notice a Host that died without disposing
+ * the plugin (app update, crash, force kill) and exit instead of sampling on
+ * forever as an orphan.
+ * @param {{ intervalMs: number, gpu: boolean, net: boolean }} policy - sampling policy.
+ * @param {number} [parentPid] - pid of the Host process that owns the sampler.
+ * @param {NodeJS.ProcessEnv} [base] - inherited environment.
+ * @returns {NodeJS.ProcessEnv} the child environment.
+ */
+export function windowsSamplerEnv(policy, parentPid = process.pid, base = process.env) {
+  return {
+    ...base,
+    DSH_SYSMON_PARENT_PID: String(parentPid),
+    DSH_SYSMON_INTERVAL_MS: String(policy.intervalMs),
+    DSH_SYSMON_GPU: policy.gpu ? '1' : '0',
+    DSH_SYSMON_NET: policy.net ? '1' : '0',
+  }
+}
+
+/**
  * Start the long-lived Windows PowerShell sampler.
  * @param {(sample: ReturnType<typeof normalizeSample>) => void} onSample - receives each normalized line.
  * @param {(reason: string) => void} onFailure - receives the final failure reason.
@@ -281,6 +301,27 @@ function startWindowsSampler(onSample, onFailure, policy) {
   let stopped = false
   let attempts = 0
   let restartTimer = null
+
+  const killChild = () => {
+    if (child === null) return
+    try {
+      child.kill()
+    } catch {
+      // Already gone.
+    }
+    child = null
+  }
+
+  // A host process can die without disposing the plugin (app update, crash,
+  // force kill), and Windows does not take children down with their parent.
+  // The sampler also watches this pid itself; this hook covers a clean exit
+  // in the same process.
+  const onProcessExit = () => {
+    stopped = true
+    if (restartTimer !== null) clearTimeout(restartTimer)
+    killChild()
+  }
+  process.once('exit', onProcessExit)
 
   const start = () => {
     if (stopped) return
@@ -298,12 +339,7 @@ function startWindowsSampler(onSample, onFailure, policy) {
       ], {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          DSH_SYSMON_INTERVAL_MS: String(policy.intervalMs),
-          DSH_SYSMON_GPU: policy.gpu ? '1' : '0',
-          DSH_SYSMON_NET: policy.net ? '1' : '0',
-        },
+        env: windowsSamplerEnv(policy),
       })
     } catch (error) {
       onFailure(`spawn failed: ${String(error)}`)
@@ -320,7 +356,12 @@ function startWindowsSampler(onSample, onFailure, policy) {
         if (line !== '') {
           try {
             const sample = normalizeSample(JSON.parse(line))
-            if (sample !== null) onSample(sample)
+            if (sample !== null) {
+              // A sampler that delivers is healthy again: only consecutive
+              // failures count toward giving up.
+              attempts = 0
+              onSample(sample)
+            }
           } catch {
             // A partially flushed line: drop it and wait for the next one.
           }
@@ -348,15 +389,9 @@ function startWindowsSampler(onSample, onFailure, policy) {
   start()
   return () => {
     stopped = true
+    process.removeListener('exit', onProcessExit)
     if (restartTimer !== null) clearTimeout(restartTimer)
-    if (child !== null) {
-      try {
-        child.kill()
-      } catch {
-        // Already gone.
-      }
-      child = null
-    }
+    killChild()
   }
 }
 

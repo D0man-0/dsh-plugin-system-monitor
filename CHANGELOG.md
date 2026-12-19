@@ -4,6 +4,21 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2] - 2026-12-19
+
+### Fixed
+
+- **Orphaned sampler after a Host restart.** When DeepSeek Harness died
+  without disposing the plugin (app update, crash, force kill), Windows kept
+  the PowerShell sampler alive and it kept sampling forever; repeated restarts
+  piled up old samplers (observed: two processes, ~240 MB, the stale one
+  burning CPU continuously). The Host now passes its pid
+  (`DSH_SYSMON_PARENT_PID`); the script checks it every tick and exits once
+  that process is gone, and also exits when the output pipe closes. The Host
+  additionally kills the child from its own `exit` hook.
+- The sampler's restart counter now resets after a successful sample, so one
+  crash no longer uses up the three restarts for the lifetime of the process.
+
 ## [1.3.1] - 2026-12-03
 
 ### Fixed
