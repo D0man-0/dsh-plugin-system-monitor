@@ -1,3 +1,5 @@
+English | [Русский](README.ru.md)
+
 <p align="center">
   <img src="icon.svg" width="88" alt="System monitor icon">
 </p>
